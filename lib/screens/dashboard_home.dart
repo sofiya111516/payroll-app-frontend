@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
-import '../utils/attendance_service.dart';
-import '../models/attendance_model.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/notification_service.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../screens/login_screen.dart';
 
 class DashboardHome extends StatefulWidget {
   const DashboardHome({super.key});
@@ -11,115 +13,290 @@ class DashboardHome extends StatefulWidget {
   _DashboardHomeState createState() => _DashboardHomeState();
 }
 
-class _DashboardHomeState extends State<DashboardHome> {
-
+class _DashboardHomeState extends State<DashboardHome>
+    with AutomaticKeepAliveClientMixin {
   DateTime? loginTime;
   DateTime? logoutTime;
 
   Duration workingDuration = Duration.zero;
+
   Timer? timer;
 
-  // 🔥 START DUTY
-  void startDuty() {
-  loginTime = DateTime.now();
-  logoutTime = null;
-  workingDuration = Duration.zero;
+  final String baseUrl = "http://127.0.0.1:5000";
 
-  timer?.cancel();
+  String employeeName = "Employee";
 
-  // 🔔 LOGIN NOTIFICATION (yaha hona chahiye)
-  NotificationService.add(
-    "Logged in",
-    formatTime(loginTime),
-  );
+  String employeePhoto = "";
 
-  timer = Timer.periodic(Duration(seconds: 1), (_) {
-    setState(() {
-      workingDuration = DateTime.now().difference(loginTime!);
+  // 🔥 DUTY NAME
+  String dutyTime = "";
+
+  double totalHours = 0;
+
+  double otHours = 0;
+
+  double salaryAmount = 0;
+
+  double shortHours = 0;
+
+  int leaves = 0;
+
+  int userId = 0;
+
+  bool dutyStarted = false;
+
+  DateTime? activeLoginTime;
+
+  double liveSalary = 0;
+
+  double perHourSalary = 0;
+
+  double requiredHours = 8;
+
+  double liveOt = 0;
+
+  String logoutDisplay = "-";
+
+  //  LOAD DASHBOARD
+  Future<void> loadDashboard() async {
+    try {
+      SharedPreferences prefs = await SharedPreferences.getInstance();
+
+      // ✅ LOAD SAVED DATA
+      String savedName = prefs.getString("employee_name") ?? "Employee";
+
+      String savedPhoto = prefs.getString("employee_photo") ?? "";
+
+      int savedUserId = prefs.getInt("user_id") ?? 0;
+
+      // ✅ SHOW SAVED DATA FIRST
+      setState(() {
+        employeeName = savedName;
+
+        employeePhoto =
+            savedPhoto.isNotEmpty ? "$baseUrl/uploads/$savedPhoto" : "";
+
+        userId = savedUserId;
+      });
+
+      final now = DateTime.now();
+
+      final response = await http.get(
+        Uri.parse("$baseUrl/dashboard/$savedUserId/${now.month}/${now.year}"),
+      );
+
+      if (response.statusCode != 200) {
+        return;
+      }
+
+      final data = jsonDecode(response.body);
+
+      print(data);
+
+      setState(() {
+        // ✅ NAME
+        if (data["name"] != null && data["name"].toString().isNotEmpty) {
+          employeeName = data["name"];
+        }
+
+        // ✅ PHOTO
+        if (data["photo"] != null && data["photo"].toString().isNotEmpty) {
+          employeePhoto =
+              "$baseUrl/uploads/${data["photo"]}"
+              "?t=${DateTime.now().millisecondsSinceEpoch}";
+        }
+
+        // ✅ DASHBOARD DATA
+        dutyTime = data["duty_time"] ?? "-";
+
+        totalHours = (data["total_hours"] ?? 0).toDouble();
+
+        otHours = (data["ot_hours"] ?? 0).toDouble();
+
+        salaryAmount = (data["salary"] ?? 0).toDouble();
+
+        shortHours = (data["short_hours"] ?? 0).toDouble();
+
+        perHourSalary = (data["per_hour_salary"] ?? 0).toDouble();
+
+        requiredHours = (data["required_hours"] ?? 8).toDouble();
+
+        liveSalary = salaryAmount;
+
+        leaves = int.tryParse(data["leaves"].toString()) ?? 0;
+
+        // ✅ ACTIVE DUTY
+        dutyStarted = data["is_active"] ?? false;
+
+        // ✅ TIMER RESTORE
+        if (data["is_active"] == true &&
+            data["login_time"] != null &&
+            data["login_time"].toString().isNotEmpty) {
+          activeLoginTime = DateTime.parse(data["login_time"]);
+
+          dutyStarted = true;
+
+          startTimer();
+        }
+      });
+    } catch (e) {
+      print(e);
+    }
+  }
+
+  void startTimer() {
+    timer?.cancel();
+
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (activeLoginTime != null) {
+        final duration = DateTime.now().difference(activeLoginTime!);
+
+        final workedHours = duration.inSeconds / 3600;
+
+        int completedHours = workedHours.floor();
+
+        double salary = completedHours * perHourSalary;
+
+        double ot = 0;
+
+        // ✅ OT LOGIC
+        if (workedHours > requiredHours) {
+          int extraMinutes = ((workedHours - requiredHours) * 60).toInt();
+
+          // 🔥 BELOW 1 HOUR = IGNORE
+          if (extraMinutes >= 60) {
+            ot = (extraMinutes ~/ 60).toDouble();
+
+            int remainingMinutes = extraMinutes % 60;
+
+            // 🔥 50+ MIN = NEXT HOUR
+            if (remainingMinutes >= 50) {
+              ot += 1;
+            }
+          }
+        }
+
+        // 🔥 UI UPDATE
+        setState(() {
+          workingDuration = duration;
+
+          liveSalary = salaryAmount + salary;
+
+          liveOt = ot;
+        });
+      }
     });
-  });
+  }
 
-  setState(() {});
-}
-  // 🔥 END DUTY
-void endDuty() {
-  if (loginTime == null) return;
+  // START DUTY
+  Future<void> startDuty() async {
+    final response = await http.post(Uri.parse("$baseUrl/start/$userId"));
 
-  logoutTime = DateTime.now();
-  timer?.cancel();
+    print("STATUS = ${response.statusCode}");
+    print("BODY = ${response.body}");
 
-  Duration total = workingDuration;
+    if (response.statusCode == 200) {
+      activeLoginTime = DateTime.now();
 
-  double hours = total.inMinutes / 60;
+      dutyStarted = true;
 
-  String ot = hours > 8 ? (hours - 8).toStringAsFixed(1) : "0";
+      workingDuration = Duration.zero;
 
-  String salary = hours <= 8
-      ? (hours * 100).toStringAsFixed(0)
-      : ((8 * 100) + ((hours - 8) * 150)).toStringAsFixed(0);
+      NotificationService.add("Logged in", formatTime(activeLoginTime));
 
-  // 🔥 SAVE DATA
-  AttendanceService.add(
-    AttendanceModel(
-      date: "${DateTime.now().day}/${DateTime.now().month}",
-      login: formatTime(loginTime),
-      logout: formatTime(logoutTime),
-      hours: formatDuration(total),
-      ot: ot,
-      salary: salary,
-    ),
-  );
+      startTimer();
 
-  // 🔔 LOGOUT NOTIFICATION
-  NotificationService.add(
-    "Logged out",
-    formatTime(logoutTime),
-  );
+      await loadDashboard();
 
-  setState(() {});
-}
+      setState(() {});
+    }
+  }
+
+  //  END DUTY
+  Future<void> endDuty() async {
+    final response = await http.post(Uri.parse("$baseUrl/end/$userId"));
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+
+      logoutTime = DateTime.now();
+
+      logoutDisplay = formatTime(logoutTime);
+
+      timer?.cancel();
+
+      dutyStarted = false;
+
+      NotificationService.add("Logged out", formatTime(logoutTime));
+
+      await loadDashboard();
+
+      setState(() {});
+    }
+  }
 
   @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await loadDashboard();
+    });
   }
 
+  @override
+  bool get wantKeepAlive => true;
+
+  // FORMAT TIME
   String formatTime(DateTime? time) {
     if (time == null) return "-";
-    return "${time.hour}:${time.minute.toString().padLeft(2, '0')}";
+
+    return "${time.hour}:"
+        "${time.minute.toString().padLeft(2, '0')}";
   }
 
-  String formatDuration(Duration d) {
-    return "${d.inHours}h ${d.inMinutes % 60}m";
-  }
-
-  String getShift(DateTime? loginTime) {
-    if (loginTime == null) return "-";
-
-    int hour = loginTime.hour;
-
-    if (hour >= 6 && hour < 14) return "Morning";
-    if (hour >= 14 && hour < 22) return "Evening";
-    return "Night";
-  }
-
+  // MINI CARD
   Widget buildMiniCard(String title, String value, IconData icon, Color color) {
     return Container(
       width: (MediaQuery.of(context).size.width - 40) / 2,
-      padding: EdgeInsets.all(12),
+
+      height: 120,
+
+      padding: const EdgeInsets.all(12),
+
       decoration: BoxDecoration(
         color: Colors.white,
+
         borderRadius: BorderRadius.circular(15),
-        boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5)],
+
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 5)],
       ),
+
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+
         children: [
           Icon(icon, color: color, size: 22),
-          SizedBox(height: 5),
-          Text(title, style: TextStyle(fontSize: 12)),
-          Text(value,
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+
+          const SizedBox(height: 5),
+
+          Text(title, style: const TextStyle(fontSize: 12)),
+
+          FittedBox(
+            fit: BoxFit.scaleDown,
+
+            child: Text(
+              value,
+
+              textAlign: TextAlign.center,
+
+              maxLines: 2,
+
+              overflow: TextOverflow.ellipsis,
+
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+          ),
         ],
       ),
     );
@@ -127,90 +304,111 @@ void endDuty() {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    // 🔥 LIVE TIMER
+    String hours =
+        "${workingDuration.inHours.toString().padLeft(2, '0')}:"
+        "${(workingDuration.inMinutes % 60).toString().padLeft(2, '0')}:"
+        "${(workingDuration.inSeconds % 60).toString().padLeft(2, '0')}";
 
-    bool isLoggedOut = logoutTime != null;
+    String ot = liveOt > 0 ? "${liveOt.toInt()}h" : "-";
 
-    String hours = loginTime == null
-        ? "-"
-        : formatDuration(workingDuration);
-
-    String ot = isLoggedOut
-        ? "${(workingDuration.inHours - 8).clamp(0, 100)}h"
-        : "-";
-
-    String salary = isLoggedOut
-        ? "₹${workingDuration.inHours * 100}"
-        : "-";
-
-    String shift = getShift(loginTime);
-
-    IconData shiftIcon;
-    Color shiftColor;
-
-    if (shift == "Morning") {
-      shiftIcon = Icons.wb_sunny;
-      shiftColor = Colors.orange;
-    } else if (shift == "Evening") {
-      shiftIcon = Icons.wb_twilight;
-      shiftColor = Colors.deepOrange;
-    } else {
-      shiftIcon = Icons.nightlight_round;
-      shiftColor = Colors.indigo;
-    }
+    String salary = "₹${liveSalary.toStringAsFixed(0)}";
 
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
           child: Padding(
-            padding: EdgeInsets.all(15),
+            padding: const EdgeInsets.all(15),
+
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
 
-                // 🔥 PROFILE
+              children: [
+                //  PROFILE
                 Row(
                   children: [
                     CircleAvatar(
                       radius: 22,
+
                       backgroundColor: Colors.deepPurple,
-                      child: Icon(Icons.person, color: Colors.white),
+
+                      backgroundImage:
+                          employeePhoto.isNotEmpty
+                              ? NetworkImage(employeePhoto)
+                              : null,
+
+                      child:
+                          employeePhoto.isEmpty
+                              ? Text(
+                                employeeName.isNotEmpty
+                                    ? employeeName[0].toUpperCase()
+                                    : "E",
+                                style: const TextStyle(color: Colors.white),
+                              )
+                              : null,
                     ),
-                    SizedBox(width: 10),
+
+                    const SizedBox(width: 10),
+
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+
                       children: [
-                        Text("Hi, Sofiya 👋",
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.bold)),
-                        Text("Employee", style: TextStyle(color: Colors.grey)),
+                        Text(
+                          "Hi, $employeeName 👋",
+
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+
+                        const Text(
+                          "Employee",
+                          style: TextStyle(color: Colors.grey),
+                        ),
                       ],
                     ),
                   ],
                 ),
 
-                SizedBox(height: 20),
+                const SizedBox(height: 20),
 
-                // 🔥 WORKING HOURS CARD
+                // WORKING HOURS
                 Container(
                   width: double.infinity,
-                  padding: EdgeInsets.all(20),
+
+                  padding: const EdgeInsets.all(20),
+
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
+                    gradient: const LinearGradient(
                       colors: [Colors.deepPurple, Colors.blue],
                     ),
+
                     borderRadius: BorderRadius.circular(20),
                   ),
+
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+
                     children: [
-                      Text("Working Hours",
-                          style: TextStyle(color: Colors.white70)),
-                      SizedBox(height: 5),
+                      const Text(
+                        "Working Hours",
+
+                        style: TextStyle(color: Colors.white70),
+                      ),
+
+                      const SizedBox(height: 5),
+
                       Text(
                         hours,
-                        style: TextStyle(
+
+                        style: const TextStyle(
                           fontSize: 28,
+
                           color: Colors.white,
+
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -218,75 +416,168 @@ void endDuty() {
                   ),
                 ),
 
-                SizedBox(height: 20),
+                const SizedBox(height: 20),
 
-                // 🔥 GRID CARDS
+                // GRID
                 Wrap(
                   spacing: 10,
+
                   runSpacing: 10,
+
                   children: [
-                    buildMiniCard("Login",
-                        formatTime(loginTime), Icons.login, Colors.green),
+                    buildMiniCard(
+                      "In",
 
-                    buildMiniCard("Logout",
-                        isLoggedOut ? formatTime(logoutTime) : "-",
-                        Icons.logout, Colors.red),
+                      activeLoginTime != null
+                          ? formatTime(activeLoginTime)
+                          : "-",
 
-                    buildMiniCard("Shift",
-                        shift, shiftIcon, shiftColor),
+                      Icons.login,
 
-                    buildMiniCard("OT",
-                        ot, Icons.flash_on, Colors.orange),
-
-                    buildMiniCard("Salary",
-                        salary, Icons.currency_rupee, Colors.purple),
+                      Colors.green,
+                    ),
 
                     buildMiniCard(
-  "Leaves",
-  NotificationService.getApprovedLeavesCount().toString(),
-  Icons.event,
-  Colors.teal,
-),
+                      "OUT",
+
+                      logoutDisplay,
+
+                      Icons.logout,
+
+                      Colors.red,
+                    ),
+
+                    // 🔥 DUTY TIME
+                    buildMiniCard(
+                      "Duty",
+
+                      dutyTime,
+
+                      Icons.access_time,
+
+                      Colors.deepOrange,
+                    ),
+
+                    buildMiniCard("OT", ot, Icons.flash_on, Colors.orange),
+
+                    buildMiniCard(
+                      "Salary",
+
+                      salary,
+
+                      Icons.currency_rupee,
+
+                      Colors.purple,
+                    ),
+
+                    buildMiniCard(
+                      "Leaves",
+
+                      leaves.toString(),
+
+                      Icons.event,
+
+                      Colors.teal,
+                    ),
                   ],
                 ),
 
-                SizedBox(height: 25),
+                const SizedBox(height: 25),
 
-                // 🔥 COMPACT BUTTONS
+                //START END
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
 
-                    // START BUTTON
+                  children: [
+                    //// START
                     ElevatedButton.icon(
-                      onPressed: startDuty,
-                      icon: Icon(Icons.play_arrow),
-                      label: Text("Start"),
+                      onPressed:
+                          dutyStarted
+                              ? null
+                              : () async {
+                                await startDuty();
+                              },
+
+                      icon: const Icon(Icons.play_arrow),
+
+                      label: const Text("Start"),
+
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.green,
-                        padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+
+                          vertical: 12,
+                        ),
+
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),
                       ),
                     ),
 
-                    SizedBox(width: 15),
+                    const SizedBox(width: 15),
 
-                    // END BUTTON
+                    // END
+                    // END
                     ElevatedButton.icon(
-                      onPressed: endDuty,
-                      icon: Icon(Icons.stop),
-                      label: Text("End"),
+                      onPressed:
+                          !dutyStarted
+                              ? null
+                              : () async {
+                                await endDuty();
+                              },
+
+                      icon: const Icon(Icons.stop),
+
+                      label: const Text("End"),
+
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.orange, // 🔥 red hata diya
-                        padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        backgroundColor: Colors.orange,
+
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+
+                          vertical: 12,
+                        ),
+
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),
                       ),
                     ),
                   ],
+                ),
+
+                const SizedBox(height: 80),
+
+                //APP LOGOUT
+                Align(
+                  alignment: Alignment.bottomRight,
+
+                  child: FloatingActionButton(
+                    backgroundColor: Colors.red,
+
+                    child: const Icon(Icons.logout),
+
+                    onPressed: () async {
+                      // DUTY CONTINUE RAHEGI
+
+                      SharedPreferences prefs =
+                          await SharedPreferences.getInstance();
+
+                      await prefs.setBool("isLoggedIn", false);
+
+                      Navigator.pushReplacement(
+                        context,
+
+                        MaterialPageRoute(
+                          builder: (_) => LoginScreen(role: "employee"),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ],
             ),

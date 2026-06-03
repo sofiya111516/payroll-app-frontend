@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
-import '../employee.dart';
 import 'package:printing/printing.dart';
 import 'package:pdf/widgets.dart' as pw;
+
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+import 'report_screen.dart';
+
+const String baseUrl = "http://127.0.0.1:5000";
 
 class ReportPage extends StatefulWidget {
   const ReportPage({super.key});
@@ -11,228 +17,429 @@ class ReportPage extends StatefulWidget {
 }
 
 class _ReportPageState extends State<ReportPage> {
+  List reports = [];
 
-  int selectedMonths = 1;
+  bool isLoading = false;
 
-  List<Employee> employees = [
-    Employee(
-        name: "Rahul",
-        bank: "SBI",
-        accountNo: "123456",
-        salary: 20000,
-        leaves: 2,
-        overtimeHours: 10),
-    Employee(
-        name: "Amit",
-        bank: "HDFC",
-        accountNo: "987654",
-        salary: 18000,
-        leaves: 1,
-        overtimeHours: 5),
-  ];
+  TextEditingController searchController = TextEditingController();
 
-  List<Employee> filteredList = [];
+  String selectedCategory = "All";
+
+  int selectedMonth = DateTime.now().month;
+
+  int selectedYear = DateTime.now().year;
 
   @override
   void initState() {
-    filteredList = employees;
     super.initState();
+
+    loadReports();
   }
 
-  void searchEmployee(String value) {
+  // ================= LOAD REPORTS =================
+
+  Future<void> loadReports() async {
     setState(() {
-      filteredList = employees
-          .where((e) =>
-          e.name.toLowerCase().contains(value.toLowerCase()))
-          .toList();
+      isLoading = true;
+    });
+
+    try {
+      final response = await http.get(
+        Uri.parse(
+          "$baseUrl/employee_reports?"
+          "department=$selectedCategory&"
+          "month=$selectedMonth&"
+          "year=$selectedYear&"
+          "search=${searchController.text}",
+        ),
+      );
+
+      if (response.statusCode == 200) {
+        setState(() {
+          reports = jsonDecode(response.body);
+        });
+      }
+    } catch (e) {
+      print(e);
+    }
+
+    setState(() {
+      isLoading = false;
     });
   }
 
-  double calculateFinalSalary(Employee emp) {
-    double perDay = emp.salary / 30;
+  // ================= PRINT REPORT =================
 
-    double leaveDeduction = (emp.leaves * selectedMonths) * perDay;
-    double overtimePay = (emp.overtimeHours * selectedMonths) * 200;
-
-    return (emp.salary * selectedMonths) +
-        overtimePay -
-        leaveDeduction;
-  }
-
-  /// PRINT
   Future<void> printReport() async {
     final pdf = pw.Document();
 
     pdf.addPage(
       pw.Page(
-        build: (context) => pw.Column(
-          children: [
-            pw.Text("Employee Report",
-                style: pw.TextStyle(
-                    fontSize: 20,
-                    fontWeight: pw.FontWeight.bold)),
+        build: (context) {
+          return pw.Column(
+            children: [
+              pw.Column(
+                children: [
+                  pw.Text(
+                    "$selectedCategory Staff Report",
 
-            pw.SizedBox(height: 10),
+                    style: pw.TextStyle(
+                      fontSize: 22,
 
-            pw.Table(
-              border: pw.TableBorder.all(),
-              children: [
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
 
-                pw.TableRow(
-                  children: [
-                    "Name","Bank","Account","Salary",
-                    "Leaves","OT","Final"
-                  ].map((e) => pw.Padding(
-                    padding: const pw.EdgeInsets.all(6),
-                    child: pw.Center(child: pw.Text(e)),
-                  )).toList(),
-                ),
+                  pw.SizedBox(height: 8),
 
-                ...filteredList.map((emp) => pw.TableRow(
-                  children: [
-                    emp.name,
-                    emp.bank,
-                    emp.accountNo,
-                    "₹${emp.salary * selectedMonths}",
-                    "${emp.leaves * selectedMonths}",
-                    "${emp.overtimeHours * selectedMonths}",
-                    "₹${calculateFinalSalary(emp).toStringAsFixed(0)}",
-                  ].map((e) => pw.Padding(
-                    padding: const pw.EdgeInsets.all(6),
-                    child: pw.Center(child: pw.Text(e)),
-                  )).toList(),
-                ))
-              ],
-            )
-          ],
-        ),
+                  pw.Text(
+                    "${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][selectedMonth - 1]} $selectedYear",
+
+                    style: const pw.TextStyle(fontSize: 16),
+                  ),
+                ],
+              ),
+
+              pw.SizedBox(height: 20),
+
+              pw.Table(
+                border: pw.TableBorder.all(),
+
+                children: [
+                  pw.TableRow(
+                    children:
+                        ["Name", "Days", "Hours", "Leaves", "Salary"]
+                            .map(
+                              (e) => pw.Padding(
+                                padding: const pw.EdgeInsets.all(8),
+
+                                child: pw.Center(child: pw.Text(e)),
+                              ),
+                            )
+                            .toList(),
+                  ),
+
+                  ...reports.map((emp) {
+                    return pw.TableRow(
+                      children:
+                          [
+                                "${emp["name"]}\n${emp["department"]} | ${emp["designation"]}",
+
+                                "${emp["working_days"]}",
+
+                                "${emp["hours"]}",
+
+                                "${emp["leaves"]}",
+
+                                emp["salary"] <= 0
+                                    ? "-"
+                                    : "Rs ${emp["salary"].toStringAsFixed(0)}",
+                              ]
+                              .map(
+                                (e) => pw.Padding(
+                                  padding: const pw.EdgeInsets.all(8),
+
+                                  child: pw.Center(
+                                    child: pw.Text(e.toString()),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                    );
+                  }),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
 
-    await Printing.layoutPdf(
-        onLayout: (format) async => pdf.save());
+    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
   }
 
   @override
   Widget build(BuildContext context) {
-
     final width = MediaQuery.of(context).size.width;
+
     final isMobile = width < 600;
 
     return Scaffold(
       backgroundColor: const Color(0xffeef1f7),
 
+      appBar: AppBar(
+        backgroundColor: Colors.deepPurple,
+
+        title: const Text(
+          "Employee Reports",
+
+          style: TextStyle(color: Colors.white),
+        ),
+      ),
+
       body: SafeArea(
         child: Center(
           child: Container(
-            width: isMobile ? double.infinity : 850,
+            width: isMobile ? double.infinity : 1000,
+
             padding: const EdgeInsets.all(16),
 
             child: Column(
               children: [
-
-                /// HEADER
+                // ================= HEADER =================
                 Row(
                   children: [
                     const Expanded(
                       child: Text(
                         "Employee Reports",
+
                         style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold),
+                          fontSize: 24,
+
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                    printButton(),
-                  ],
-                ),
 
-                const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: printReport,
 
-                /// FILTER + SEARCH
-                isMobile
-                    ? Column(
-                  children: [
-                    dropdownWidget(),
-                    const SizedBox(height: 8),
-                    searchWidget(),
-                  ],
-                )
-                    : Row(
-                  children: [
-                    SizedBox(
-                        width: 180,
-                        child: dropdownWidget()),
-                    const SizedBox(width: 10),
-                    Expanded(child: searchWidget()),
-                  ],
-                ),
+                      icon: const Icon(Icons.print, color: Colors.white),
 
-                const SizedBox(height: 12),
+                      label: const Text(
+                        "Print",
 
-                /// ✅ FIXED TABLE
-                Expanded(
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
+                        style: TextStyle(color: Colors.white),
+                      ),
+
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.deepPurple,
+                      ),
                     ),
+                  ],
+                ),
 
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
+                const SizedBox(height: 15),
 
-                        double tableWidth = constraints.maxWidth;
+                // ================= FILTERS =================
+                Container(
+                  padding: const EdgeInsets.all(12),
 
-                        return DataTable(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
 
-                          /// 🔥 FINAL FIX
-                          columnSpacing: tableWidth / 12,
-                          horizontalMargin: 10,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
 
-                          headingRowHeight: 50,
-                          dataRowHeight: 50,
+                  child: Wrap(
+                    spacing: 15,
 
-                          columns: const [
-                            DataColumn(label: Center(child: Text("Name"))),
-                            DataColumn(label: Center(child: Text("Bank"))),
-                            DataColumn(label: Center(child: Text("Account"))),
-                            DataColumn(label: Center(child: Text("Salary"))),
-                            DataColumn(label: Center(child: Text("Leaves"))),
-                            DataColumn(label: Center(child: Text("OT"))),
-                            DataColumn(label: Center(child: Text("Final"))),
-                          ],
+                    runSpacing: 15,
 
-                          rows: filteredList.map((emp) {
-                            return DataRow(cells: [
+                    children: [
+                      SizedBox(width: 180, child: categoryDropdown()),
 
-                              DataCell(Center(child: Text(emp.name))),
+                      SizedBox(width: 280, child: monthYearPicker()),
 
-                              DataCell(Center(child: Text(emp.bank))),
+                      SizedBox(width: 250, child: searchWidget()),
+                    ],
+                  ),
+                ),
 
-                              DataCell(Center(child: Text(emp.accountNo))),
+                const SizedBox(height: 20),
 
-                              DataCell(Center(child: Text("₹${emp.salary}"))),
+                Align(
+                  alignment: Alignment.centerLeft,
 
-                              DataCell(Center(child: Text("${emp.leaves}"))),
+                  child: Text(
+                    "$selectedCategory Staff Report",
 
-                              DataCell(Center(child: Text("${emp.overtimeHours}"))),
+                    style: const TextStyle(
+                      fontSize: 18,
 
-                              DataCell(Center(
-                                child: Text(
-                                  "₹${calculateFinalSalary(emp).toStringAsFixed(0)}",
-                                  style: const TextStyle(
-                                      color: Colors.green,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              )),
-                            ]);
-                          }).toList(),
-                        );
-                      },
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                )
+                ),
+
+                const SizedBox(height: 15),
+
+                Expanded(
+                  child:
+                      isLoading
+                          ? const Center(child: CircularProgressIndicator())
+                          : Scrollbar(
+                            thumbVisibility: true,
+
+                            child: SingleChildScrollView(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 900,
+                                  ),
+
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+
+                                    borderRadius: BorderRadius.circular(12),
+
+                                    border: Border.all(
+                                      color: Colors.grey.shade300,
+                                    ),
+                                  ),
+
+                                  child: DataTable(
+                                    columnSpacing: 40,
+
+                                    headingRowHeight: 60,
+
+                                    dataRowMinHeight: 60,
+
+                                    dataRowMaxHeight: 70,
+
+                                    headingRowColor: MaterialStateProperty.all(
+                                      Colors.deepPurple.shade50,
+                                    ),
+
+                                    columns: const [
+                                      DataColumn(label: Text("Full Name")),
+
+                                      DataColumn(label: Text("Working Days")),
+
+                                      DataColumn(label: Text("Hours")),
+
+                                      DataColumn(label: Text("Leaves")),
+
+                                      DataColumn(label: Text("Total Pay")),
+
+                                      DataColumn(label: Text("Edit")),
+                                    ],
+
+                                    rows:
+                                        reports.map<DataRow>((emp) {
+                                          return DataRow(
+                                            cells: [
+                                              // ================= NAME =================
+                                              DataCell(
+                                                SizedBox(
+                                                  width: 180,
+
+                                                  child: Column(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+
+                                                    children: [
+                                                      Text(
+                                                        emp["name"],
+
+                                                        overflow:
+                                                            TextOverflow
+                                                                .ellipsis,
+
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+
+                                                      const SizedBox(height: 2),
+
+                                                      Text(
+                                                        "${emp["department"]} | ${emp["designation"]}",
+
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+
+                                                          color:
+                                                              Colors
+                                                                  .grey
+                                                                  .shade600,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+
+                                                onTap: () {
+                                                  Navigator.push(
+                                                    context,
+
+                                                    MaterialPageRoute(
+                                                      builder:
+                                                          (_) => ReportScreen(
+                                                            employeeId:
+                                                                emp["id"],
+
+                                                            selectedMonth:
+                                                                selectedMonth,
+
+                                                            selectedYear:
+                                                                selectedYear,
+
+                                                            isAdmin: true,
+                                                          ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+
+                                              // ================= DAYS =================
+                                              DataCell(
+                                                Text("${emp["working_days"]}"),
+                                              ),
+
+                                              // ================= HOURS =================
+                                              DataCell(Text("${emp["hours"]}")),
+
+                                              // ================= LEAVES =================
+                                              DataCell(
+                                                Text("${emp["leaves"]}"),
+                                              ),
+
+                                              // ================= SALARY =================
+                                              DataCell(
+                                                Text(
+                                                  emp["salary"] <= 0
+                                                      ? "-"
+                                                      : "Rs ${emp["salary"].toStringAsFixed(0)}",
+
+                                                  style: const TextStyle(
+                                                    color: Colors.green,
+
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+
+                                              // ================= EDIT =================
+                                              DataCell(
+                                                IconButton(
+                                                  onPressed: () {
+                                                    editLeaves(emp);
+                                                  },
+
+                                                  icon: const Icon(
+                                                    Icons.edit,
+                                                    color: Colors.orange,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        }).toList(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                ),
               ],
             ),
           ),
@@ -241,60 +448,179 @@ class _ReportPageState extends State<ReportPage> {
     );
   }
 
-  Widget printButton() {
-    return ElevatedButton.icon(
-      onPressed: printReport,
-      icon: const Icon(Icons.print, color: Colors.white),
-      label: const Text(
-        "Print",
-        style: TextStyle(color: Colors.white),
-      ),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.deepPurple,
-      ),
-    );
-  }
+  // ================= CATEGORY =================
 
-  Widget dropdownWidget() {
-    return DropdownButtonFormField<int>(
-      initialValue: selectedMonths,
-      decoration: InputDecoration(
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide.none,
-        ),
-      ),
-      items: [1,2,3,6,9,12]
-          .map((e) => DropdownMenuItem(
-        value: e,
-        child: Text("$e Months"),
-      ))
-          .toList(),
-      onChanged: (v){
+  Widget categoryDropdown() {
+    return DropdownButtonFormField<String>(
+      value: selectedCategory,
+
+      items:
+          [
+            "All",
+
+            "Reception",
+
+            "Account",
+
+            "Nursing",
+
+            "Housekeeping",
+          ].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+
+      onChanged: (value) {
         setState(() {
-          selectedMonths = v!;
+          selectedCategory = value!;
         });
+
+        loadReports();
       },
     );
   }
 
+  // ================= MONTH YEAR =================
+
+  Widget monthYearPicker() {
+    return Row(
+      children: [
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            value: selectedMonth,
+
+            items:
+                List.generate(12, (i) => i + 1)
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+
+                        child: Text(
+                          [
+                            "Jan",
+                            "Feb",
+                            "Mar",
+                            "Apr",
+                            "May",
+                            "Jun",
+                            "Jul",
+                            "Aug",
+                            "Sep",
+                            "Oct",
+                            "Nov",
+                            "Dec",
+                          ][m - 1],
+                        ),
+                      ),
+                    )
+                    .toList(),
+
+            onChanged: (v) {
+              setState(() {
+                selectedMonth = v!;
+              });
+
+              loadReports();
+            },
+          ),
+        ),
+
+        const SizedBox(width: 10),
+
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            value: selectedYear,
+
+            items:
+                [2023, 2024, 2025, 2026]
+                    .map((y) => DropdownMenuItem(value: y, child: Text("$y")))
+                    .toList(),
+
+            onChanged: (v) {
+              setState(() {
+                selectedYear = v!;
+              });
+
+              loadReports();
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ================= SEARCH =================
+
   Widget searchWidget() {
     return TextField(
-      decoration: InputDecoration(
+      controller: searchController,
+
+      decoration: const InputDecoration(
         hintText: "Search employee...",
-        prefixIcon: const Icon(Icons.search),
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide.none,
-        ),
+
+        prefixIcon: Icon(Icons.search),
       ),
-      onChanged: searchEmployee,
+
+      onChanged: (value) {
+        loadReports();
+      },
+    );
+  }
+
+  void editLeaves(dynamic emp) {
+    TextEditingController controller = TextEditingController(
+      text: "${emp["leaves"]}",
+    );
+
+    showDialog(
+      context: context,
+
+      builder: (_) {
+        return AlertDialog(
+          title: const Text("Edit Leaves"),
+
+          content: TextField(
+            controller: controller,
+
+            keyboardType: TextInputType.number,
+
+            decoration: const InputDecoration(hintText: "Enter leaves"),
+          ),
+
+          actions: [
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  await http.post(
+                    Uri.parse("$baseUrl/update_report_leave"),
+
+                    headers: {"Content-Type": "application/json"},
+
+                    body: jsonEncode({
+                      "user_id": emp["id"],
+
+                      "month": selectedMonth,
+
+                      "year": selectedYear,
+
+                      "adjustment": int.parse(controller.text),
+                    }),
+                  );
+
+                  await loadReports();
+
+                  setState(() {});
+
+                  Navigator.pop(context);
+
+                  loadReports();
+                } catch (e) {
+                  print(e);
+                }
+              },
+
+              child: const Text("Save"),
+            ),
+          ],
+        );
+      },
     );
   }
 }

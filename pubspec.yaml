@@ -13,27 +13,39 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
+  url_launcher: ^6.3.0
 
   # 🔐 storage
+  http: ^1.2.1
+  http_parser: ^4.0.2
   shared_preferences: ^2.2.2
 
   # 📅 date format
-  intl: ^0.18.1
+  intl: ^0.20.2
 
   # 📊 charts (admin panel)
-  syncfusion_flutter_charts: ^24.1.41
+  syncfusion_flutter_charts: ^33.2.4
   fl_chart: ^0.68.0
 
   # 📁 file + PDF
-  file_picker: ^11.0.2
+  table_calendar: ^3.0.9
+  csv: ^5.0.2
+  file_picker: ^8.0.0
   pdf: ^3.11.3     # ✅ FIXED (same line level)
   printing: ^5.14.3
+  universal_html: ^2.2.4
+  path_provider: ^2.0.15
+  
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  flutter_lints: ^5.0.0
+  flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../utils/notification_service.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 // 🔥 MODEL
 class LeaveModel {
@@ -30,6 +32,7 @@ class LeaveScreen extends StatefulWidget {
 }
 
 class _LeaveScreenState extends State<LeaveScreen> {
+  final String baseUrl = "http://127.0.0.1:5000";
   final TextEditingController subjectController = TextEditingController();
   final TextEditingController reasonController = TextEditingController();
 
@@ -39,7 +42,30 @@ class _LeaveScreenState extends State<LeaveScreen> {
   String leaveMode = "Normal";
   String? selectedFileName;
 
-  List<LeaveModel> appliedLeaves = [];
+  List myLeaves = [];
+  Future<void> fetchMyLeaves() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+
+    int userId = prefs.getInt("user_id") ?? 0;
+
+    final response = await http.get(Uri.parse("$baseUrl/my_leaves/$userId"));
+
+    if (response.statusCode == 200) {
+      setState(() {
+        myLeaves = jsonDecode(response.body);
+      });
+    }
+  }
+
+  Future<void> deleteLeave(int id) async {
+    final response = await http.delete(Uri.parse("$baseUrl/delete_leave/$id"));
+
+    if (response.statusCode == 200) {
+      showMsg("Leave Deleted");
+
+      fetchMyLeaves();
+    }
+  }
 
   final int officeStartHour = 9;
 
@@ -64,29 +90,34 @@ class _LeaveScreenState extends State<LeaveScreen> {
   }
 
   // 🔥 SUBMIT LOGIC
-  void submitLeave() {
+  Future<void> submitLeave() async {
     if (subjectController.text.isEmpty || reasonController.text.isEmpty) {
       showMsg("Fill all fields");
+
       return;
     }
 
     DateTime now = DateTime.now();
+
     DateTime today = DateTime(now.year, now.month, now.day);
 
     // 🔴 Emergency
     if (leaveMode == "Emergency") {
       if (fromDate == null || toDate == null) {
         showMsg("Select dates");
+
         return;
       }
 
       int diff = fromDate!.difference(today).inDays;
 
       bool isOneDayBefore = diff == 1;
+
       bool isTwoHourBefore = now.hour < officeStartHour - 2;
 
       if (!(isOneDayBefore || isTwoHourBefore)) {
         showMsg("Emergency: 1 day before OR 2 hrs before office");
+
         return;
       }
     }
@@ -94,6 +125,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
     else if (leaveMode == "Half Day") {
       if (fromDate == null) {
         showMsg("Select date");
+
         return;
       }
 
@@ -101,6 +133,7 @@ class _LeaveScreenState extends State<LeaveScreen> {
 
       if (diff > 1) {
         showMsg("Half day only today or tomorrow");
+
         return;
       }
 
@@ -110,11 +143,13 @@ class _LeaveScreenState extends State<LeaveScreen> {
     else {
       if (fromDate == null || toDate == null) {
         showMsg("Select dates");
+
         return;
       }
 
       if (toDate!.isBefore(fromDate!)) {
         showMsg("Invalid date range");
+
         return;
       }
 
@@ -122,39 +157,60 @@ class _LeaveScreenState extends State<LeaveScreen> {
 
       if (diff < 2) {
         showMsg("Apply 2 days before");
+
         return;
       }
     }
 
-    // 🔥 UNIQUE ID
-    String id = DateTime.now().millisecondsSinceEpoch.toString();
+    SharedPreferences prefs = await SharedPreferences.getInstance();
 
-    setState(() {
-      appliedLeaves.add(
-        LeaveModel(
-          id: id,
-          type: leaveMode,
-          fromDate: fromDate!,
-          toDate: toDate ?? fromDate!,
-          reason: reasonController.text,
-        ),
-      );
+    int userId = prefs.getInt("user_id") ?? 0;
 
-      fromDate = null;
-      toDate = null;
-      subjectController.clear();
-      reasonController.clear();
-      selectedFileName = null;
-    });
+    print("API CALL STARTED");
 
-    showMsg("Leave Applied ✅");
+    final response = await http.post(
+      Uri.parse("$baseUrl/apply_leave"),
 
-    // 🔔 NOTIFICATION WITH ID
-    NotificationService.add(
-      "Application Submitted",
-      TimeOfDay.now().format(context),
-      id: id,
+      headers: {"Content-Type": "application/json"},
+
+      body: jsonEncode({
+        "user_id": userId,
+
+        "leave_type": leaveMode,
+
+        "from_date": fromDate!.toIso8601String(),
+
+        "to_date": toDate!.toIso8601String(),
+
+        "reason": reasonController.text,
+      }),
     );
+
+    print(response.statusCode);
+
+    print(response.body);
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      fetchMyLeaves();
+
+      showMsg(data["message"]);
+
+      setState(() {
+        fromDate = null;
+
+        toDate = null;
+
+        subjectController.clear();
+
+        reasonController.clear();
+
+        selectedFileName = null;
+      });
+    } else {
+      showMsg("Failed");
+    }
   }
 
   void showMsg(String msg) {
@@ -180,6 +236,13 @@ class _LeaveScreenState extends State<LeaveScreen> {
         ),
       ),
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+
+    fetchMyLeaves();
   }
 
   @override
@@ -299,37 +362,42 @@ class _LeaveScreenState extends State<LeaveScreen> {
 
                   const SizedBox(height: 20),
 
-                  // 🔥 APPLIED LEAVES
                   ListView.builder(
                     shrinkWrap: true,
+
                     physics: const NeverScrollableScrollPhysics(),
-                    itemCount: appliedLeaves.length,
+
+                    itemCount: myLeaves.length,
+
                     itemBuilder: (context, index) {
-                      final leave = appliedLeaves[index];
+                      final leave = myLeaves[index];
 
                       return Card(
                         child: ListTile(
-                          title: Text("${leave.type} Leave"),
+                          title: Text(
+                            "${leave["leave_type"]}"
+                            " (${leave["status"]})",
+                          ),
+
                           subtitle: Text(
-                            "${DateFormat('dd MMM').format(leave.fromDate)} - ${DateFormat('dd MMM').format(leave.toDate)}",
+                            "${leave["from_date"]}"
+                            " → "
+                            "${leave["to_date"]}",
                           ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete, color: Colors.red),
-                            onPressed: () {
-                              // 🔥 REMOVE NOTIFICATION
-                              NotificationService.removeById(leave.id);
 
-                              setState(() {
-                                appliedLeaves.removeAt(index);
-                              });
+                          trailing:
+                              leave["status"] == "pending"
+                                  ? IconButton(
+                                    icon: const Icon(
+                                      Icons.delete,
+                                      color: Colors.red,
+                                    ),
 
-                              // 🔔 DELETE NOTIFICATION
-                              NotificationService.add(
-                                "Application Withdrawn",
-                                TimeOfDay.now().format(context),
-                              );
-                            },
-                          ),
+                                    onPressed: () {
+                                      deleteLeave(leave["id"]);
+                                    },
+                                  )
+                                  : null,
                         ),
                       );
                     },
